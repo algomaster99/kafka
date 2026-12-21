@@ -106,6 +106,7 @@ public final class WorkerUtils {
 
     private static final int ADMIN_REQUEST_TIMEOUT = 25000;
     private static final int CREATE_TOPICS_CALL_TIMEOUT = 180000;
+    private static final int CREATE_TOPICS_CALL_WAITTIME = 100;
     private static final int MAX_CREATE_TOPICS_BATCH_SIZE = 10;
 
             //Map<String, Map<Integer, List<Integer>>> topics) throws Throwable {
@@ -135,7 +136,7 @@ public final class WorkerUtils {
         try (Admin adminClient
                  = createAdminClient(bootstrapServers, commonClientConf, adminClientConf)) {
             createTopics(log, adminClient, topics, failOnExisting);
-        } catch (Exception e) {
+        } catch (Exception e) { 
             log.warn("Failed to create or verify topics {}", topics, e);
             throw e;
         }
@@ -180,6 +181,7 @@ public final class WorkerUtils {
         long startMs = Time.SYSTEM.milliseconds();
         int tries = 0;
         List<String> existingTopics = new ArrayList<>();
+        boolean existingDeleted = false;
 
         Map<String, NewTopic> newTopics = new HashMap<>();
         for (NewTopic newTopic : topics) {
@@ -205,7 +207,7 @@ public final class WorkerUtils {
                 Future<Void> future = entry.getValue();
                 try {
                     future.get();
-                    log.debug("Successfully created {}.", topicName);
+                    log.debug("Successfully created {}.", topicName);                    
                 } catch (Exception e) {
                     if ((e.getCause() instanceof TimeoutException)
                         || (e.getCause() instanceof NotEnoughReplicasException)) {
@@ -213,7 +215,8 @@ public final class WorkerUtils {
                                  e.getCause().getMessage());
                         topicsToCreate.add(topicName);
                     } else if (e.getCause() instanceof TopicExistsException) {
-                        log.info("Topic {} already exists.", topicName);
+                        log.info("Topic {} already exists.", topicName);                        
+                        topicsToCreate.add(topicName);
                         existingTopics.add(topicName);
                     } else {
                         log.warn("Failed to create {}", topicName, e.getCause());
@@ -224,12 +227,17 @@ public final class WorkerUtils {
             if (topicsToCreate.isEmpty()) {
                 break;
             }
+            if (!existingTopics.isEmpty() && !existingDeleted) {
+                adminClient.deleteTopics(existingTopics);
+                existingDeleted = true;
+            }
             if (Time.SYSTEM.milliseconds() > startMs + CREATE_TOPICS_CALL_TIMEOUT) {
                 String str = "Unable to create topic(s): " +
                              Utils.join(topicsToCreate, ", ") + "after " + tries + " attempt(s)";
                 log.warn(str);
                 throw new TimeoutException(str);
             }
+            Thread.sleep(CREATE_TOPICS_CALL_WAITTIME);
         }
         return existingTopics;
     }

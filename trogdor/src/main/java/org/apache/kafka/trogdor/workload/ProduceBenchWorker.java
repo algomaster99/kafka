@@ -27,6 +27,7 @@ import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.TopicExistsException;
 import org.apache.kafka.common.internals.KafkaFutureImpl;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.utils.ThreadUtils;
@@ -55,6 +56,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.InvocationTargetException;
+
 public class ProduceBenchWorker implements TaskWorker {
     private static final Logger log = LoggerFactory.getLogger(ProduceBenchWorker.class);
     
@@ -72,6 +76,14 @@ public class ProduceBenchWorker implements TaskWorker {
 
     private KafkaFutureImpl<String> doneFuture;
 
+    Method dacapoStart;
+    Method dacapoEnd;
+    Method dacapoStarting;
+    Method dacapoFinished;
+    private int tx = 0;
+    private static int txCount = 0;
+    public static void setTxCount(int count) { txCount = count; }
+
     public ProduceBenchWorker(String id, ProduceBenchSpec spec) {
         this.id = id;
         this.spec = spec;
@@ -79,7 +91,7 @@ public class ProduceBenchWorker implements TaskWorker {
 
     @Override
     public void start(Platform platform, WorkerStatusTracker status,
-                      KafkaFutureImpl<String> doneFuture) {
+                      KafkaFutureImpl<String> doneFuture) {       
         if (!running.compareAndSet(false, true)) {
             throw new IllegalStateException("ProducerBenchWorker is already running.");
         }
@@ -90,12 +102,32 @@ public class ProduceBenchWorker implements TaskWorker {
             ThreadUtils.createThreadFactory("ProduceBenchWorkerThread%d", false));
         this.status = status;
         this.doneFuture = doneFuture;
-        executor.submit(new Prepare());
+        executor.submit(new Prepare());        
+    }
+
+    public void dacapoStarting() {
+        try {
+            dacapoStarting.invoke(null);
+        } catch (IllegalAccessException e) {
+            System.err.println("Failed to invoke DaCapo latency reporter requestsStarting(): "+e);
+        } catch (InvocationTargetException e) {
+            System.err.println("Failed to invoke DaCapo latency reporter requestsStarting(): "+e);
+        }
+    }
+
+    public void dacapoFinished() {
+        try {
+            dacapoFinished.invoke(null);
+        } catch (IllegalAccessException e) {
+            System.err.println("Failed to invoke DaCapo latency reporter requestsFinished(): "+e);
+        } catch (InvocationTargetException e) {
+            System.err.println("Failed to invoke DaCapo latency reporter requestsFinished(): "+e);
+        }
     }
 
     public class Prepare implements Runnable {
         @Override
-        public void run() {
+        public void run() {            
             try {
                 Map<String, NewTopic> newTopics = new HashMap<>();
                 HashSet<TopicPartition> active = new HashSet<>();
@@ -119,8 +151,20 @@ public class ProduceBenchWorker implements TaskWorker {
                 }
                 status.update(new TextNode("Creating " + newTopics.keySet().size() + " topic(s)"));
                 WorkerUtils.createTopics(log, spec.bootstrapServers(), spec.commonClientConf(),
-                                         spec.adminClientConf(), newTopics, false);
+                    spec.adminClientConf(), newTopics, false);               
                 status.update(new TextNode("Created " + newTopics.keySet().size() + " topic(s)"));
+                try {
+                    Class<?> clazz = Class.forName("org.dacapo.harness.LatencyReporter", true, ProduceBenchWorker.class.getClassLoader());
+                    dacapoStart = clazz.getMethod("start", int.class);
+                    dacapoEnd = clazz.getMethod("endIdx", int.class);
+                    dacapoStarting = clazz.getMethod("requestsStarting");
+                    dacapoFinished = clazz.getMethod("requestsFinished");
+                } catch (ClassNotFoundException e) {
+                    System.err.println("Failed to access DaCapo latency reporter: "+e);
+                } catch (NoSuchMethodException e) {
+                    System.err.println("Failed trying to create latency stats: "+e);
+                }
+                dacapoStarting(); 
                 executor.submit(new SendRecords(active));
             } catch (Throwable e) {
                 WorkerUtils.abort(log, "Prepare", e, doneFuture);
@@ -131,22 +175,60 @@ public class ProduceBenchWorker implements TaskWorker {
     private static class SendRecordsCallback implements Callback {
         private final SendRecords sendRecords;
         private final long startMs;
+        private long lastStart;
+        private Method dacapoEnd;
+        private Method dacapoStart;
+        private int idx;
 
-        SendRecordsCallback(SendRecords sendRecords, long startMs) {
+        SendRecordsCallback(SendRecords sendRecords, long startMs, int idx, Method dacapoEnd,  Method dacapoStart) {
             this.sendRecords = sendRecords;
             this.startMs = startMs;
+            this.lastStart = System.nanoTime();
+            this.dacapoEnd = dacapoEnd;
+            this.dacapoStart = dacapoStart;
+            this.idx = dacapoStart();
         }
 
         @Override
         public void onCompletion(RecordMetadata metadata, Exception exception) {
             long now = Time.SYSTEM.milliseconds();
             long durationMs = now - startMs;
+            long start = System.nanoTime();
+            dacapoEnd(idx);
             sendRecords.recordDuration(durationMs);
+            lastStart = System.nanoTime();
             if (exception != null) {
                 log.error("SendRecordsCallback: error", exception);
             }
         }
+        public int dacapoStart() {
+            int rtn = 0;
+            try {
+                rtn = (Integer) dacapoStart.invoke(null, 0);
+            } catch (IllegalAccessException e) {
+                System.err.println("Failed to invoke DaCapo latency reporter start(): "+e);
+                e.printStackTrace();
+            } catch (InvocationTargetException e) {
+                System.err.println("Failed to invoke DaCapo latency reporter start(): "+e);
+                e.printStackTrace();
+            }
+            return rtn;
+        }
+
+        public void dacapoEnd(int idx) {
+            try {
+                dacapoEnd.invoke(null, idx);
+            } catch (IllegalAccessException e) {
+                System.err.println("Failed to invoke DaCapo latency reporter end(): "+e);
+                e.printStackTrace();
+            } catch (InvocationTargetException e) {
+                System.err.println("Failed to invoke DaCapo latency reporter end(): "+e);
+                e.printStackTrace();
+            }
+        }
     }
+
+
 
     /**
      * A subclass of Throttle which flushes the Producer right before the throttle injects a delay.
@@ -293,6 +375,7 @@ public class ProduceBenchWorker implements TaskWorker {
         }
 
         private void sendMessage() throws InterruptedException {
+            int idx = 0;// dacapoStart();
             if (!partitionsIterator.hasNext())
                 partitionsIterator = activePartitions.iterator();
 
@@ -306,11 +389,18 @@ public class ProduceBenchWorker implements TaskWorker {
                     partition.topic(), partition.partition(), keys.next(), values.next());
             }
             sendFuture = producer.send(record,
-                new SendRecordsCallback(this, Time.SYSTEM.milliseconds()));
+                new SendRecordsCallback(this, Time.SYSTEM.milliseconds(), idx,dacapoEnd, dacapoStart));
             throttle.increment();
         }
 
         void recordDuration(long durationMs) {
+            tx++;
+            int fivePercent = txCount / 20;
+            if (tx % fivePercent == 0) {
+                System.out.print("\r"+(5* tx / fivePercent)+"%");
+                if (tx == txCount)
+                    System.out.println();
+            }
             histogram.add(durationMs);
         }
     }
@@ -407,6 +497,8 @@ public class ProduceBenchWorker implements TaskWorker {
 
     @Override
     public void stop(Platform platform) throws Exception {
+        dacapoFinished();
+
         if (!running.compareAndSet(true, false)) {
             throw new IllegalStateException("ProduceBenchWorker is not running.");
         }

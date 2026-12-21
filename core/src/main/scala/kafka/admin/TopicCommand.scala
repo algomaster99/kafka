@@ -73,7 +73,8 @@ object TopicCommand extends Logging {
         exitCode = 1
     } finally {
       topicService.close()
-      Exit.exit(exitCode)
+      return
+      //Exit.exit(exitCode)
     }
   }
 

@@ -20,6 +20,7 @@ package org.apache.kafka.trogdor.agent;
 import com.fasterxml.jackson.databind.node.LongNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import net.sourceforge.argparse4j.ArgumentParsers;
+
 import net.sourceforge.argparse4j.inf.ArgumentParser;
 import net.sourceforge.argparse4j.inf.ArgumentParserException;
 import net.sourceforge.argparse4j.inf.Namespace;
@@ -31,6 +32,7 @@ import org.apache.kafka.common.utils.Utils;
 import org.apache.kafka.trogdor.common.JsonUtil;
 import org.apache.kafka.trogdor.common.Node;
 import org.apache.kafka.trogdor.common.Platform;
+
 import org.apache.kafka.trogdor.rest.AgentStatusResponse;
 import org.apache.kafka.trogdor.rest.CreateWorkerRequest;
 import org.apache.kafka.trogdor.rest.DestroyWorkerRequest;
@@ -187,16 +189,16 @@ public final class Agent {
             e.printStackTrace(out);
             return false;
         }
-        out.println("Waiting for completion of task:" + JsonUtil.toPrettyJsonString(spec));
+        // out.println("Waiting for completion of task:" + JsonUtil.toPrettyJsonString(spec));
         String error = future.get();
         if (error == null || error.isEmpty()) {
-            out.println("Task succeeded with status " +
-                JsonUtil.toPrettyJsonString(workerManager.workerStates().get(EXEC_WORKER_ID).status()));
+            // out.println("Task succeeded with status " +
+            //    JsonUtil.toPrettyJsonString(workerManager.workerStates().get(EXEC_WORKER_ID).status()));
             return true;
         } else {
-            out.println("Task failed with status " +
-                JsonUtil.toPrettyJsonString(workerManager.workerStates().get(EXEC_WORKER_ID).status()) +
-                " and error " + error);
+            // out.println("Task failed with status " +
+            //   JsonUtil.toPrettyJsonString(workerManager.workerStates().get(EXEC_WORKER_ID).status()) +
+            //    " and error " + error);
             return false;
         }
     }
@@ -250,7 +252,7 @@ public final class Agent {
         final Agent agent = new Agent(platform, Scheduler.SYSTEM, restServer, resource);
         restServer.start(resource);
         Exit.addShutdownHook("agent-shutdown-hook", () -> {
-            log.warn("Running agent shutdown hook.");
+            // log.warn("Running agent shutdown hook.");
             try {
                 agent.beginShutdown();
                 agent.waitForShutdown();
@@ -265,11 +267,15 @@ public final class Agent {
             } catch (Exception e) {
                 System.out.println("Unable to parse the supplied task spec.");
                 e.printStackTrace();
-                Exit.exit(1);
-            }
-            TaskSpec effectiveSpec = agent.rebaseTaskSpecTime(spec);
-            Exit.exit(agent.exec(effectiveSpec, System.out) ? 0 : 1);
-        }
+                agent.beginShutdown();                 
+                //Exit.exit(1);
+            }            
+            TaskSpec effectiveSpec = agent.rebaseTaskSpecTime(spec);            
+            agent.exec(effectiveSpec, System.out);            
+            agent.beginShutdown();
+            //Remove Exit.exit because the agent is executed in the Dacapo thread
+            //Exit.exit(agent.exec(effectiveSpec, System.out) ? 0 : 1);
+        }           
         agent.waitForShutdown();
     }
 }
