@@ -2821,3 +2821,7 @@ task aggregatedJavadoc(type: Javadoc, dependsOn: compileJava) {
   else
     options.links "https://docs.oracle.com/javase/8/docs/api/"
 }
+
+// JIT profile recording of the tests (see gradle/method-data.gradle).
+if (project.hasProperty('method.data'))
+  apply from: "$rootDir/gradle/method-data.gradle"

@@ -1,0 +1,19 @@
+// Records the JIT profile of each test task: -Pmethod.data=<JDK home> runs it in one JVM of that JDK and
+// writes build/method-data-<task>.log.
+def jdk = project.property('method.data')
+
+subprojects {
+  tasks.withType(Test).configureEach { t ->
+    executable = "${jdk}/bin/java"
+    maxParallelForks = 1
+    forkEvery = 0
+    ignoreFailures = true
+    enableAssertions = false
+    filter.failOnNoMatchingTests = false
+    outputs.upToDateWhen { false }
+    jvmArgs '-XX:+UnlockDiagnosticVMOptions', '-XX:+PrintMethodData', '-XX:+PrintCompilation', '-XX:+LogVMOutput',
+        '-XX:-DisplayVMOutput', "-XX:LogFile=${t.project.buildDir}/method-data-${t.name}.log", '-Dnet.bytebuddy.experimental=true'
+  }
+  // Skips linters.
+  tasks.matching { it.name.startsWith('checkstyle') || it.name.startsWith('spotbugs') }.configureEach { enabled = false }
+}
