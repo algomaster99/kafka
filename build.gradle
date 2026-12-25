@@ -2825,3 +2825,7 @@ task aggregatedJavadoc(type: Javadoc, dependsOn: compileJava) {
 // JIT profile recording of the tests (see gradle/method-data.gradle).
 if (project.hasProperty('method.data'))
   apply from: "$rootDir/gradle/method-data.gradle"
+
+// Class list recording of the tests (see gradle/class-list.gradle).
+if (project.hasProperty('class.list'))
+  apply from: "$rootDir/gradle/class-list.gradle"

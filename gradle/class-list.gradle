@@ -1,0 +1,18 @@
+// Records the classes each test task loads: -Pclass.list=<JDK home> runs it in one JVM of that JDK and
+// writes build/<task>.classlist.
+def jdk = project.property('class.list')
+
+subprojects {
+  tasks.withType(Test).configureEach { t ->
+    executable = "${jdk}/bin/java"
+    maxParallelForks = 1
+    forkEvery = 0
+    ignoreFailures = true
+    enableAssertions = false
+    filter.failOnNoMatchingTests = false
+    outputs.upToDateWhen { false }
+    jvmArgs "-XX:DumpLoadedClassList=${t.project.buildDir}/${t.name}.classlist", '-Dnet.bytebuddy.experimental=true'
+  }
+  // Skips linters.
+  tasks.matching { it.name.startsWith('checkstyle') || it.name.startsWith('spotbugs') }.configureEach { enabled = false }
+}
